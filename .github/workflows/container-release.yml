@@ -1,0 +1,29 @@
+name: Container Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify production image
+    permissions:
+      contents: read
+    uses: teo-garcia/templates/.github/workflows/reusable-container-verification.yml@11f15245d932c9cfb35534b84c0551914d6ef296 # delivery-v0.3.0
+    with:
+      target: production
+
+  publish:
+    name: Publish production image
+    needs: verify
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: teo-garcia/templates/.github/workflows/reusable-container-release.yml@11f15245d932c9cfb35534b84c0551914d6ef296 # delivery-v0.3.0
+    with:
+      target: production

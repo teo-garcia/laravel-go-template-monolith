@@ -1,0 +1,60 @@
+name: Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shared-security:
+    name: Shared security policy
+    permissions:
+      contents: read
+      security-events: write
+    uses: teo-garcia/templates/.github/workflows/reusable-security.yml@11f15245d932c9cfb35534b84c0551914d6ef296 # delivery-v0.3.0
+    with:
+      fail-on-findings: true
+
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+          govulncheck ./...
+
+  security:
+    name: Security
+    if: always()
+    needs: [shared-security, govulncheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require successful security checks
+        env:
+          SHARED_SECURITY_RESULT: ${{ needs.shared-security.result }}
+          AUDIT_RESULT: ${{ needs.govulncheck.result }}
+        run: |
+          test "$SHARED_SECURITY_RESULT" = success
+          test "$AUDIT_RESULT" = success

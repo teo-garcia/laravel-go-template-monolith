@@ -1,0 +1,155 @@
+// Package tests checks the public HTTP contract in-process, without Postgres
+// or Redis. Database-backed behavior is covered by the shared backend
+// conformance suite in CI.
+package tests
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"go.laravel.com/laraveltest"
+
+	"app/bootstrap"
+	"app/handlers/docs"
+	"app/internal/observability"
+	"app/internal/settings"
+)
+
+const requestID = "00000000-0000-4000-8000-000000000001"
+
+func client(t *testing.T, s settings.Settings) *laraveltest.Client {
+	t.Helper()
+	return laraveltest.New(t, bootstrap.With(s, observability.NewMetrics()), laraveltest.Env(map[string]string{
+		"APP_ENV":           "testing",
+		"CACHE_STORE":       "memory",
+		"OTEL_SDK_DISABLED": "true",
+	}))
+}
+
+func defaults(t *testing.T) settings.Settings {
+	t.Helper()
+	s, err := settings.Load(func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func decode(t *testing.T, body string) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatalf("body is not JSON: %v\n%s", err, body)
+	}
+	return out
+}
+
+func TestLivenessHasNoDependencyChecksOrRateLimit(t *testing.T) {
+	res := client(t, defaults(t)).GetJSON("/health/live").AssertStatus(http.StatusOK)
+	res.AssertHeaderMissing("X-RateLimit-Limit")
+	body := decode(t, res.Body)
+	if body["status"] != "ok" || body["checks"] != nil {
+		t.Fatalf("liveness = %v", body)
+	}
+}
+
+func TestUnknownRouteUsesErrorEnvelope(t *testing.T) {
+	res := client(t, defaults(t)).WithHeader("X-Request-Id", requestID).
+		GetJSON("/__missing__").AssertStatus(http.StatusNotFound)
+	body := decode(t, res.Body)
+	if body["success"] != false || body["error"] != "NotFoundError" || body["path"] != "/__missing__" {
+		t.Fatalf("envelope = %v", body)
+	}
+	if meta, _ := body["meta"].(map[string]any); meta["requestId"] != requestID {
+		t.Fatalf("request id not echoed: %v", body["meta"])
+	}
+}
+
+func TestValidationFailsBeforeTouchingTheDatabase(t *testing.T) {
+	res := client(t, defaults(t)).PostJSON("/api/v1/tasks", map[string]any{"priority": 11}).
+		AssertStatus(http.StatusUnprocessableEntity)
+	res.AssertHeaderPresent("X-RateLimit-Reset")
+	body := decode(t, res.Body)
+	fields, _ := body["errors"].(map[string]any)
+	if body["error"] != "ValidationError" || fields["title"] == nil || fields["priority"] == nil {
+		t.Fatalf("validation envelope = %v", body)
+	}
+}
+
+func TestRateLimitReturnsEnvelopeWithRetryAfter(t *testing.T) {
+	s := defaults(t)
+	s.ThrottleLimit = 1
+	c := client(t, s)
+	c.PostJSON("/api/v1/tasks", map[string]any{}).AssertStatus(http.StatusUnprocessableEntity)
+	res := c.PostJSON("/api/v1/tasks", map[string]any{}).AssertStatus(http.StatusTooManyRequests)
+	res.AssertHeaderPresent("Retry-After")
+	if body := decode(t, res.Body); body["error"] != "RateLimitError" {
+		t.Fatalf("429 envelope = %v", body)
+	}
+}
+
+func TestOperationalRoutesFollowSettings(t *testing.T) {
+	on := client(t, defaults(t))
+	on.Get("/metrics").AssertStatus(http.StatusOK).AssertSee("http_requests_total")
+	on.Get("/docs").AssertStatus(http.StatusOK).AssertSee("openapi.json")
+	on.GetJSON("/openapi.json").AssertStatus(http.StatusOK)
+
+	s := defaults(t)
+	s.MetricsEnabled, s.DocsEnabled = false, false
+	off := client(t, s)
+	off.Get("/metrics").AssertStatus(http.StatusNotFound)
+	off.Get("/docs").AssertStatus(http.StatusNotFound)
+}
+
+func TestCORSIsClosedUnlessOriginsAreConfigured(t *testing.T) {
+	const origin = "https://app.example.com"
+	closed := client(t, defaults(t)).WithHeader("Origin", origin).GetJSON("/api/v1/tasks/x")
+	closed.AssertHeaderMissing("Access-Control-Allow-Origin")
+
+	s := defaults(t)
+	s.CORSOrigins = []string{origin}
+	open := client(t, s).WithHeader("Origin", origin).GetJSON("/api/v1/tasks/x")
+	open.AssertHeader("Access-Control-Allow-Origin", origin)
+}
+
+func TestOpenAPIDocumentsEveryTaskRouteWithEnvelopes(t *testing.T) {
+	var doc struct {
+		OpenAPI string                               `json:"openapi"`
+		Paths   map[string]map[string]map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal(docs.Document, &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"/api/v1/tasks":        {"get", "post"},
+		"/api/v1/tasks/{task}": {"get", "patch", "delete"},
+	}
+	for path, methods := range want {
+		for _, method := range methods {
+			if doc.Paths[path][method] == nil {
+				t.Errorf("%s %s is not documented", method, path)
+			}
+		}
+	}
+	raw, _ := json.Marshal(doc.Paths["/api/v1/tasks"]["get"]["responses"])
+	if !json.Valid(raw) || !strings.Contains(string(raw), "SuccessEnvelope") {
+		t.Error("GET /api/v1/tasks must document the success envelope")
+	}
+}
+
+func TestProductionTrustsProbesByIPButNotTheAPI(t *testing.T) {
+	c := laraveltest.New(t, bootstrap.With(defaults(t), observability.NewMetrics()), laraveltest.Env(map[string]string{
+		"APP_ENV":           "production",
+		"APP_URL":           "https://api.example.com",
+		"APP_KEY":           "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"CACHE_STORE":       "memory",
+		"OTEL_SDK_DISABLED": "true",
+	}))
+	c.WithHeader("Host", "10.0.0.5:8000").GetJSON("/health/live").AssertStatus(http.StatusOK)
+	res := c.WithHeader("Host", "attacker.example").GetJSON("/api/v1/tasks/x").AssertStatus(http.StatusBadRequest)
+	if body := decode(t, res.Body); body["error"] != "BadRequestError" {
+		t.Fatalf("untrusted host envelope = %v", body)
+	}
+}

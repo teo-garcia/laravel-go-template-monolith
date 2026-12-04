@@ -1,0 +1,21 @@
+# Build artifacts
+bin/
+.cache/
+*.test
+*.out
+
+# Coverage
+coverage/
+
+# Generated from golangci-config-shared by `make lint-sync`
+.golangci.yml
+
+# Environment (only the example is committed)
+.env
+.env.local
+.env.*.local
+
+# Editors
+.idea/
+.vscode/
+.DS_Store

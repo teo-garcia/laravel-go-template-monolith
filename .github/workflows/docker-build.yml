@@ -1,0 +1,22 @@
+name: Docker Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify production image
+    uses: teo-garcia/templates/.github/workflows/reusable-container-verification.yml@11f15245d932c9cfb35534b84c0551914d6ef296 # delivery-v0.3.0
+    with:
+      target: production

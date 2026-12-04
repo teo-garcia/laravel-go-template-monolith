@@ -1,0 +1,112 @@
+services:
+  db:
+    image: postgres:18-alpine
+    container_name: laravel_go_monolith_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DATABASE_USER:-postgres}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-postgres}
+      POSTGRES_DB: ${DATABASE_NAME:-laravel_go_monolith}
+    ports:
+      - "${DATABASE_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - laravel-go-network
+
+  redis:
+    image: redis:alpine
+    container_name: laravel_go_monolith_redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - laravel-go-network
+
+  # Migrations run as their own one-shot service, before the API starts. The
+  # API never migrates on startup. Laravel Go migrations are forward-only.
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: production
+    restart: "no"
+    command: ["/app/api", "migrate", "--force"]
+    environment:
+      APP_ENV: local
+      DATABASE_URL: postgres://${DATABASE_USER:-postgres}:${DATABASE_PASSWORD:-postgres}@db:5432/${DATABASE_NAME:-laravel_go_monolith}?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - laravel-go-network
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dev
+    container_name: laravel_go_monolith_api
+    restart: unless-stopped
+    environment:
+      APP_ENV: local
+      APP_DEBUG: ${APP_DEBUG:-true}
+      APP_URL: ${APP_URL:-http://localhost:8000}
+      APP_VERSION: ${APP_VERSION:-1.0.0}
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 8000
+      SERVER_SHUTDOWN_TIMEOUT: ${SERVER_SHUTDOWN_TIMEOUT:-20}
+      DATABASE_URL: postgres://${DATABASE_USER:-postgres}:${DATABASE_PASSWORD:-postgres}@db:5432/${DATABASE_NAME:-laravel_go_monolith}?sslmode=disable
+      REDIS_URL: redis://redis:6379
+      CACHE_STORE: redis
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      THROTTLE_LIMIT: ${THROTTLE_LIMIT:-100}
+      METRICS_ENABLED: ${METRICS_ENABLED:-true}
+      DOCS_ENABLED: ${DOCS_ENABLED:-true}
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-laravel-go-template-monolith}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      # Source is mounted so a restart picks up changes; the module cache is a
+      # named volume so it survives rebuilds and is never shadowed by the host.
+      - .:/app
+      - go_mod_cache:/go/pkg/mod
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/health/live | grep -q ok || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    networks:
+      - laravel-go-network
+
+volumes:
+  postgres_data:
+  redis_data:
+  go_mod_cache:
+
+networks:
+  laravel-go-network:
+    driver: bridge

@@ -1,0 +1,17 @@
+# Repo-specific overrides merged over golangci-config-shared by `make lint-sync`.
+# Maps merge key-by-key; lists replace the baseline wholesale.
+formatters:
+  settings:
+    gci:
+      # Laravel Go applications use the module path `app`, not
+      # github.com/teo-garcia/..., so the baseline's prefix section would fold
+      # local imports into the third-party group. Keep them in their own group.
+      sections:
+        - standard
+        - default
+        - prefix(app)
+    gofumpt:
+      # Without the module path gofumpt treats dotless `app/...` imports as
+      # standard library and asks to merge them into the std group, which
+      # conflicts with gci's grouping above.
+      module-path: app

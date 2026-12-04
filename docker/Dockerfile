@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1.29
+#
+# Deliberately free of BuildKit cache mounts so `docker build` works with the
+# classic builder too. CI gets layer caching from the GHA cache backend instead.
+
+FROM golang:1.27.4-alpine AS deps
+WORKDIR /app
+RUN apk add --no-cache git
+# Copy the manifests alone so the dependency layer is cached until they change.
+COPY go.mod go.sum ./
+RUN go mod download
+
+FROM deps AS builder
+COPY . .
+# CGO off produces a static binary that runs on a bare alpine base.
+# -trimpath keeps build host paths out of the binary. One binary carries every
+# Laravel command, including `serve` and `migrate`.
+RUN CGO_ENABLED=0 GOOS=linux go build -p=1 -trimpath -ldflags="-s -w" -o /out/api .
+
+FROM alpine:3.24 AS production
+RUN apk add --no-cache ca-certificates dumb-init wget && \
+    addgroup -g 1001 -S app && \
+    adduser -S app -u 1001 -G app
+
+WORKDIR /app
+COPY --from=builder --chown=app:app /out/api ./
+
+USER app
+# Laravel binds 127.0.0.1 by default; a container must listen on every
+# interface. Production defaults; override at deploy time.
+ENV APP_ENV=production \
+    SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=8000 \
+    LOG_FORMAT=json
+EXPOSE 8000
+
+# /health probes skip the Host check, so probing by IP works in production.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -qO- "http://127.0.0.1:${SERVER_PORT}/health/live" | grep -q '"ok"' || exit 1
+
+# dumb-init is PID 1 so SIGTERM reaches the app and graceful shutdown runs.
+ENTRYPOINT ["dumb-init", "--"]
+CMD ["/app/api", "serve"]

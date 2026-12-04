@@ -1,0 +1,15 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Incubating template: GOVERNANCE.md disables dependency automation for planned and incubating repositories until promotion. Remove `enabled: false` when this repository becomes Active.",
+  "extends": ["github>teo-garcia/templates//renovate/active"],
+  "enabled": false,
+  "packageRules": [
+    {
+      "description": "Review golangci-lint changes because they can change lint output",
+      "groupName": "golangci-lint",
+      "matchPackageNames": ["github.com/golangci/golangci-lint{/,}**"],
+      "dependencyDashboardApproval": true,
+      "reviewers": ["teo-garcia"]
+    }
+  ]
+}

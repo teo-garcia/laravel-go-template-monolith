@@ -17,7 +17,7 @@ func TestDefaultsAreSafe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.ThrottleLimit != 100 || !s.MetricsEnabled || !s.DocsEnabled || len(s.CORSOrigins) != 0 {
+	if s.ThrottleLimit != 100 || !s.MetricsEnabled || !s.DocsEnabled || len(s.CORSOrigins) != 0 || s.TrustProxyHops != 0 {
 		t.Fatalf("defaults = %+v", s)
 	}
 }
@@ -34,14 +34,15 @@ func TestParsesOrigins(t *testing.T) {
 
 func TestRejectsEveryInvalidValueAtOnce(t *testing.T) {
 	_, err := Load(env(map[string]string{
-		"THROTTLE_LIMIT":  "0",
-		"METRICS_ENABLED": "yes please",
-		"CORS_ORIGINS":    "example.com",
+		"THROTTLE_LIMIT":   "0",
+		"METRICS_ENABLED":  "yes please",
+		"CORS_ORIGINS":     "example.com",
+		"TRUST_PROXY_HOPS": "-1",
 	}))
 	if err == nil {
 		t.Fatal("invalid settings were accepted")
 	}
-	for _, name := range []string{"THROTTLE_LIMIT", "METRICS_ENABLED", "CORS_ORIGINS"} {
+	for _, name := range []string{"THROTTLE_LIMIT", "METRICS_ENABLED", "CORS_ORIGINS", "TRUST_PROXY_HOPS"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not mention %s: %v", name, err)
 		}

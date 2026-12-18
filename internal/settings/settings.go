@@ -22,6 +22,9 @@ type Settings struct {
 	MetricsEnabled bool
 	// DocsEnabled exposes /docs and /openapi.json.
 	DocsEnabled bool
+	// TrustProxyHops is how many reverse proxies sit in front of the app. Zero
+	// keys the rate limit on the socket peer and ignores X-Forwarded-For.
+	TrustProxyHops int
 	// CORSOrigins lists allowed browser origins for the API; empty denies all.
 	CORSOrigins []string
 }
@@ -57,6 +60,13 @@ func Load(lookup func(string) (string, bool)) (Settings, error) {
 		problems = append(problems, fmt.Errorf("THROTTLE_LIMIT must be a positive integer, got %q", rawLimit))
 	}
 	s.ThrottleLimit = limit
+
+	rawHops := get("TRUST_PROXY_HOPS", "0")
+	hops, err := strconv.Atoi(rawHops)
+	if err != nil || hops < 0 {
+		problems = append(problems, fmt.Errorf("TRUST_PROXY_HOPS must be a non-negative integer, got %q", rawHops))
+	}
+	s.TrustProxyHops = hops
 
 	for _, origin := range strings.Split(get("CORS_ORIGINS", ""), ",") {
 		origin = strings.TrimSpace(origin)

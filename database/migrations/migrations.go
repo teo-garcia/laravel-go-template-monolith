@@ -11,6 +11,13 @@ import (
 // All is the ordered migration list Laravel records in its migrations table.
 var All = []db.Migration{
 	{Name: "2026_12_04_000001_create_tasks_table", Run: createTasksTable},
+	{Name: "2026_12_18_000001_widen_task_title", Run: widenTaskTitle},
+}
+
+// widenTaskTitle lets titles run to 255 characters, as in the other templates.
+func widenTaskTitle(ctx context.Context) error {
+	_, err := db.Exec(ctx, `ALTER TABLE tasks ALTER COLUMN title TYPE VARCHAR(255)`)
+	return err
 }
 
 // createTasksTable mirrors the tasks schema shared by every backend template

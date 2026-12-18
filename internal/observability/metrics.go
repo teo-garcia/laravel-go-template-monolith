@@ -4,6 +4,7 @@ package observability
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -51,7 +52,7 @@ func (m *Metrics) Handler() http.Handler {
 // Route returns the bounded route label: the registered pattern, or
 // "unmatched" so arbitrary paths never create new series.
 func Route(r *web.Request) string {
-	if uri := r.Route().URI; uri != "" {
+	if uri := r.Route().URI; uri != "" && !strings.Contains(uri, "{fallback...}") {
 		return uri
 	}
 	return "unmatched"

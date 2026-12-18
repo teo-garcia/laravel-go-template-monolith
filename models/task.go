@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Task statuses accepted by the tasks table's CHECK constraint.
 const (
@@ -24,4 +27,12 @@ type Task struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 	UpdatedAt   time.Time  `json:"updatedAt"`
 	DeletedAt   *time.Time `json:"deletedAt,omitempty"`
+}
+
+// MarshalJSON writes createdAt and updatedAt in UTC so clients see the same
+// instant regardless of the database session's time zone.
+func (t Task) MarshalJSON() ([]byte, error) {
+	type plain Task
+	t.CreatedAt, t.UpdatedAt = t.CreatedAt.UTC(), t.UpdatedAt.UTC()
+	return json.Marshal(plain(t))
 }

@@ -2,6 +2,8 @@
 package bootstrap
 
 import (
+	"net/url"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
@@ -32,6 +34,16 @@ func With(s settings.Settings, metrics *observability.Metrics) laravel.Options {
 			APIPrefix: "/api/v1",
 			Bare:      routes.Bare(s, metrics),
 		},
+		Configure: func(cfg *config.Config, _ *config.Env) {
+			// Fail fast when a dependency is down instead of hanging a request.
+			cfg.Database.URL = withDefaults(cfg.Database.URL, map[string]string{"connect_timeout": "3"})
+			for name, connection := range cfg.Redis.Connections {
+				connection.URL = withDefaults(connection.URL, map[string]string{
+					"dial_timeout": "1s", "read_timeout": "1s", "write_timeout": "1s", "max_retries": "0",
+				})
+				cfg.Redis.Connections[name] = connection
+			}
+		},
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
 			// API-only: no cookies, sessions, or CSRF.
 			m.Web = web.Stack{}
@@ -44,14 +56,36 @@ func With(s settings.Settings, metrics *observability.Metrics) laravel.Options {
 				m.Replace(middleware.HandleCORS{AllowedOrigins: s.CORSOrigins})
 			}
 
+			if s.TrustProxyHops > 0 {
+				// Keep X-Forwarded-For so httpmw.Throttle can count hops itself.
+				m.Proxies = []string{"*"}
+			}
+
 			m.Global.Remove(middleware.TrustHosts{})
 			m.Global.Prepend(metrics, envelope.Timing, httpmw.TrustHostsExceptProbes{})
 			m.Global.Append(httpmw.SecurityHeaders)
-			m.API.Append(httpmw.RateLimitReset, middleware.ThrottlePerMinute(s.ThrottleLimit))
+			m.API.Append(httpmw.RateLimitReset, httpmw.Throttle{Limit: s.ThrottleLimit, Hops: s.TrustProxyHops})
 		},
 		Errors: web.Errors{Respond: envelope.Respond},
 
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
 	}
+}
+
+// withDefaults adds query parameters the URL does not already set. A URL that
+// does not parse, or an empty one, is returned unchanged.
+func withDefaults(raw string, defaults map[string]string) string {
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil {
+		return raw
+	}
+	query := u.Query()
+	for key, value := range defaults {
+		if !query.Has(key) {
+			query.Set(key, value)
+		}
+	}
+	u.RawQuery = query.Encode()
+	return u.String()
 }

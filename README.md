@@ -106,7 +106,7 @@ Repository-specific lint rules live in `golangci.overrides.yml`; the generated
 
 | Path                   | Description                                                 |
 | ---------------------- | ----------------------------------------------------------- |
-| `GET /health`          | Readiness report (`database`, `redis`); `503` when not `ok` |
+| `GET /health`          | Readiness report (`database`, `redis`); `503` unless `ok`   |
 | `GET /health/ready`    | Same as `/health`                                           |
 | `GET /health/live`     | Liveness, no dependency checks                              |
 | `GET /metrics`         | Prometheus metrics (`METRICS_ENABLED`)                      |
@@ -117,6 +117,20 @@ Repository-specific lint rules live in `golangci.overrides.yml`; the generated
 
 API responses use the shared success and failure envelopes, and every API
 response carries rate-limit headers.
+
+Error rules:
+
+- Invalid values (body fields, unknown fields, bad `page`, `pageSize`,
+  `status`) return `422`; broken JSON returns `400`; a non-JSON body returns
+  `415`. Bad input never returns `500`.
+- Unknown task ids and routes return `404`.
+- Unexpected errors return a generic `500`; details go only to the logs.
+- Readiness is `ok` (all up), `degraded` (some down) or `down` (all down).
+
+Outages: if Redis is down, rate limiting is skipped (a warning is logged) and
+the API keeps working. If the database is down, readiness answers `503` and
+API calls fail with a `500` envelope within seconds. Dependency timeouts are
+short (database connect 3 s, Redis 1 s) and both recover without a restart.
 
 ---
 
@@ -139,6 +153,7 @@ See `.env.example` for every variable with safe local defaults.
 | `OTEL_SDK_DISABLED`, `OTEL_*` | no       | Standard OpenTelemetry variables                                                                           |
 | `APP_VERSION`                 | no       | Reported in health and envelopes                                                                           |
 | `THROTTLE_LIMIT`              | no       | API requests per client per minute (default `100`)                                                         |
+| `TRUST_PROXY_HOPS`            | no       | Proxies in front of the app (default `0`). `0` rate-limits by socket peer and ignores `X-Forwarded-For`; `N` uses the Nth entry from the right (`1` behind nginx) |
 | `METRICS_ENABLED`             | no       | Default `true`                                                                                             |
 | `DOCS_ENABLED`                | no       | Default `true`; review per environment                                                                     |
 | `CORS_ORIGINS`                | no       | Comma-separated origins; empty disables CORS                                                               |

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/webtest"
 
 	"app/bootstrap"
 	"app/handlers/docs"
@@ -152,4 +153,99 @@ func TestProductionTrustsProbesByIPButNotTheAPI(t *testing.T) {
 	if body := decode(t, res.Body); body["error"] != "BadRequestError" {
 		t.Fatalf("untrusted host envelope = %v", body)
 	}
+}
+
+func TestInvalidTaskBodiesAreRejectedBeforeTheDatabase(t *testing.T) {
+	c := client(t, defaults(t))
+	cases := []struct {
+		name   string
+		body   any
+		status int
+		field  string
+	}{
+		{"unknown field", map[string]any{"title": "a", "unexpected": true}, http.StatusUnprocessableEntity, "unexpected"},
+		{"null character", map[string]any{"title": "a\u0000b"}, http.StatusUnprocessableEntity, "title"},
+		{"null character in description", map[string]any{"title": "a", "description": "a\u0000b"}, http.StatusUnprocessableEntity, "description"},
+		{"wrong type", map[string]any{"title": 123}, http.StatusUnprocessableEntity, "title"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := c.PostJSON("/api/v1/tasks", tc.body).AssertStatus(tc.status)
+			fields, _ := decode(t, res.Body)["errors"].(map[string]any)
+			if fields[tc.field] == nil {
+				t.Fatalf("errors = %v, want field %s", fields, tc.field)
+			}
+		})
+	}
+}
+
+func TestMalformedAndUnsupportedBodies(t *testing.T) {
+	c := client(t, defaults(t))
+	res := c.PostBody("/api/v1/tasks", "application/json", []byte(`{"title":`)).
+		AssertStatus(http.StatusBadRequest)
+	if body := decode(t, res.Body); body["error"] != "BadRequestError" {
+		t.Fatalf("malformed JSON envelope = %v", body)
+	}
+	res = c.PostBody("/api/v1/tasks", "text/plain", []byte("title=a")).
+		AssertStatus(http.StatusUnsupportedMediaType)
+	if body := decode(t, res.Body); body["error"] != "UnsupportedMediaTypeError" {
+		t.Fatalf("content type envelope = %v", body)
+	}
+}
+
+func TestInvalidListQueriesAreValidationErrors(t *testing.T) {
+	c := client(t, defaults(t))
+	for _, query := range []string{"page=0", "page=abc", "pageSize=0", "pageSize=101", "status=nope", "priority=11"} {
+		res := c.GetJSON("/api/v1/tasks?" + query).AssertStatus(http.StatusUnprocessableEntity)
+		if body := decode(t, res.Body); body["error"] != "ValidationError" {
+			t.Errorf("%s envelope = %v", query, body)
+		}
+	}
+}
+
+func TestMalformedTaskIDsAreNotFound(t *testing.T) {
+	c := client(t, defaults(t))
+	for _, id := range []string{"not-an-id", "a%00b", "00000000-0000-4000-8000-00000000000%00"} {
+		c.GetJSON("/api/v1/tasks/" + id).AssertStatus(http.StatusNotFound)
+		c.DeleteJSON("/api/v1/tasks/" + id).AssertStatus(http.StatusNotFound)
+	}
+}
+
+func TestUnmatchedRoutesShareOneMetricLabel(t *testing.T) {
+	c := client(t, defaults(t))
+	c.Get("/__scan__/one").AssertStatus(http.StatusNotFound)
+	c.Get("/__scan__/two").AssertStatus(http.StatusNotFound)
+	res := c.Get("/metrics").AssertStatus(http.StatusOK)
+	res.AssertSee(`route="unmatched",status="404"`)
+	if strings.Contains(res.Body, "__scan__") {
+		t.Fatal("raw paths became metric labels")
+	}
+}
+
+func TestRateLimitFollowsTheClientBehindTrustedProxies(t *testing.T) {
+	s := defaults(t)
+	s.ThrottleLimit = 1
+	s.TrustProxyHops = 1
+	c := client(t, s)
+	get := func(forwarded string) *webtest.Response {
+		return c.WithHeader("X-Forwarded-For", forwarded).GetJSON("/api/v1/tasks/x")
+	}
+	get("198.51.100.1").AssertStatus(http.StatusNotFound)
+	get("198.51.100.1").AssertStatus(http.StatusTooManyRequests).AssertHeaderPresent("Retry-After")
+	get("203.0.113.5").AssertStatus(http.StatusNotFound)
+	// A forged left-hand entry must not reset a client's limit.
+	get("192.0.2.9, 198.51.100.1").AssertStatus(http.StatusTooManyRequests)
+}
+
+func TestRateLimitIgnoresForwardedForWithoutTrustedProxies(t *testing.T) {
+	s := defaults(t)
+	s.ThrottleLimit = 1
+	c := client(t, s)
+	c.WithHeader("X-Forwarded-For", "198.51.100.1").GetJSON("/api/v1/tasks/x").AssertStatus(http.StatusNotFound)
+	c.WithHeader("X-Forwarded-For", "203.0.113.5").GetJSON("/api/v1/tasks/x").AssertStatus(http.StatusTooManyRequests)
+}
+
+func TestTitleOverLimitIsRejected(t *testing.T) {
+	c := client(t, defaults(t))
+	c.PostJSON("/api/v1/tasks", map[string]any{"title": strings.Repeat("x", 256)}).AssertStatus(http.StatusUnprocessableEntity)
 }

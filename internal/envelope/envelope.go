@@ -86,16 +86,18 @@ func OK(r *web.Request, status int, data any) *web.Response {
 }
 
 var names = map[int]string{
-	http.StatusBadRequest:          "BadRequestError",
-	http.StatusUnauthorized:        "UnauthorizedError",
-	http.StatusForbidden:           "ForbiddenError",
-	http.StatusNotFound:            "NotFoundError",
-	http.StatusMethodNotAllowed:    "MethodNotAllowedError",
-	http.StatusConflict:            "ConflictError",
-	http.StatusUnprocessableEntity: "ValidationError",
-	http.StatusTooManyRequests:     "RateLimitError",
-	http.StatusServiceUnavailable:  "ServiceUnavailableError",
-	http.StatusGatewayTimeout:      "TimeoutError",
+	http.StatusBadRequest:            "BadRequestError",
+	http.StatusUnauthorized:          "UnauthorizedError",
+	http.StatusForbidden:             "ForbiddenError",
+	http.StatusNotFound:              "NotFoundError",
+	http.StatusMethodNotAllowed:      "MethodNotAllowedError",
+	http.StatusConflict:              "ConflictError",
+	http.StatusRequestEntityTooLarge: "PayloadTooLargeError",
+	http.StatusUnsupportedMediaType:  "UnsupportedMediaTypeError",
+	http.StatusUnprocessableEntity:   "ValidationError",
+	http.StatusTooManyRequests:       "RateLimitError",
+	http.StatusServiceUnavailable:    "ServiceUnavailableError",
+	http.StatusGatewayTimeout:        "TimeoutError",
 }
 
 // Respond rewrites any error response into the failure envelope, keeping

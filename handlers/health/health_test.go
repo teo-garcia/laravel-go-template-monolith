@@ -17,7 +17,7 @@ func TestEvaluate(t *testing.T) {
 	}{
 		{"all up", nil, nil, "ok"},
 		{"redis down degrades", nil, down, "degraded"},
-		{"database down is down", down, nil, "down"},
+		{"database down degrades", down, nil, "degraded"},
 		{"both down is down", down, down, "down"},
 	}
 	for _, tc := range cases {

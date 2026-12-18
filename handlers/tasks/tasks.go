@@ -2,8 +2,17 @@
 package tasks
 
 import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math"
+	"mime"
 	"net/http"
+	"reflect"
+	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.laravel.com/db"
@@ -46,8 +55,8 @@ type Create struct {
 // Rules validates a new task.
 func (f *Create) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Title, rule.Required, rule.Max(200)),
-		rule.Field(&f.Description, rule.Max(2000)),
+		rule.Field(&f.Title, rule.Required, rule.Max(255), noNull),
+		rule.Field(&f.Description, rule.Max(2000), noNull),
 		rule.Field(&f.Status, rule.In(models.Statuses...)),
 		rule.Field(&f.Priority, rule.Between(0, 10)),
 	)
@@ -64,40 +73,73 @@ type Update struct {
 // Rules validates a partial update.
 func (f *Update) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Title, rule.Required, rule.Max(200)),
-		rule.Field(&f.Description, rule.Max(2000)),
+		rule.Field(&f.Title, rule.Required, rule.Max(255), noNull),
+		rule.Field(&f.Description, rule.Max(2000), noNull),
 		rule.Field(&f.Status, rule.Required, rule.In(models.Statuses...)),
 		rule.Field(&f.Priority, rule.Required, rule.Between(0, 10)),
 	)
 }
 
+// noNull rejects the NUL character, which Postgres text columns cannot store.
+var noNull = rule.NotRegex(`\x00`).Message("The :attribute field must not contain null characters.")
+
 func live() *model.Builder[models.Task] {
 	return model.Query[models.Task]().WhereNull("deleted_at")
 }
 
-func queryInt(r *web.Request, name string, fallback int) int {
-	value, err := strconv.Atoi(r.URL.Query().Get(name))
-	if err != nil || value < 1 {
-		return fallback
+// find loads the live task named by the route. An id that is not a UUID can
+// match nothing, and Postgres rejects some of them (such as one holding a NUL
+// character) with a server error, so those are 404 without a query.
+func find(r *web.Request) (models.Task, error) {
+	id := r.PathValue("task")
+	if !uuidShape.MatchString(id) {
+		return models.Task{}, &web.Error{Status: http.StatusNotFound}
 	}
-	return value
+	return live().Find(r, id)
+}
+
+var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// invalid builds the 422 response for one bad input field.
+func invalid(field, message string) *web.Response {
+	return web.Fail(&web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}})
+}
+
+// queryInt reads an optional integer query parameter within [low, high].
+func queryInt(r *web.Request, name string, fallback, low, high int) (int, *web.Response) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < low || value > high {
+		return 0, invalid(name, fmt.Sprintf("The %s field must be an integer between %d and %d.", name, low, high))
+	}
+	return value, nil
 }
 
 // List handles GET /api/v1/tasks with status, priority, and page filters.
 func List(r *web.Request) *web.Response {
-	page := queryInt(r, "page", defaultPage)
-	size := min(queryInt(r, "pageSize", defaultPageSize), maxPageSize)
+	page, res := queryInt(r, "page", defaultPage, 1, math.MaxInt32)
+	if res != nil {
+		return res
+	}
+	size, res := queryInt(r, "pageSize", defaultPageSize, 1, maxPageSize)
+	if res != nil {
+		return res
+	}
 
 	query := live()
 	if status := r.URL.Query().Get("status"); status != "" {
+		if !slices.Contains(models.Statuses, status) {
+			return invalid("status", "The selected status is invalid.")
+		}
 		query = query.WhereEq("status", status)
 	}
-	if raw := r.URL.Query().Get("priority"); raw != "" {
-		priority, err := strconv.Atoi(raw)
-		if err != nil {
-			return web.Fail(&web.InputError{Fields: validation.Errors{
-				{Field: "priority", Messages: []string{"The priority field must be an integer."}},
-			}})
+	if r.URL.Query().Get("priority") != "" {
+		priority, res := queryInt(r, "priority", 0, 0, 10)
+		if res != nil {
+			return res
 		}
 		query = query.WhereEq("priority", priority)
 	}
@@ -120,9 +162,35 @@ func List(r *web.Request) *web.Response {
 	})
 }
 
+// checkBody rejects bodies the API does not accept before validation: a
+// non-JSON content type (415) or a JSON object with fields the form does not
+// declare (422). Malformed JSON and wrong types are left to Validate.
+func checkBody[T any](r *web.Request) *web.Response {
+	if r.Body == nil || r.Body == http.NoBody {
+		return nil
+	}
+	if mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mediaType != "application/json" && !strings.HasSuffix(mediaType, "+json") {
+		return web.Abort(http.StatusUnsupportedMediaType)
+	}
+	sent, err := r.JSON[map[string]json.RawMessage]()
+	if err != nil {
+		return nil
+	}
+	known := map[string]bool{}
+	for field := range reflect.TypeFor[T]().Fields() {
+		known[strings.Split(field.Tag.Get("json"), ",")[0]] = true
+	}
+	for _, field := range slices.Sorted(maps.Keys(sent)) {
+		if !known[field] {
+			return invalid(field, fmt.Sprintf("The %s field is not allowed.", field))
+		}
+	}
+	return nil
+}
+
 // Show handles GET /api/v1/tasks/{task}.
 func Show(r *web.Request) *web.Response {
-	task, err := live().Find(r, r.PathValue("task"))
+	task, err := find(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -131,6 +199,9 @@ func Show(r *web.Request) *web.Response {
 
 // Store handles POST /api/v1/tasks.
 func Store(r *web.Request) *web.Response {
+	if res := checkBody[Create](r); res != nil {
+		return res
+	}
 	form, err := r.Validate[Create]()
 	if err != nil {
 		return web.Fail(err)
@@ -151,9 +222,12 @@ func Store(r *web.Request) *web.Response {
 
 // Patch handles PATCH /api/v1/tasks/{task}.
 func Patch(r *web.Request) *web.Response {
-	task, err := live().Find(r, r.PathValue("task"))
+	task, err := find(r)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if res := checkBody[Update](r); res != nil {
+		return res
 	}
 	form, err := r.Validate[Update]()
 	if err != nil {
@@ -172,7 +246,7 @@ func Patch(r *web.Request) *web.Response {
 
 // Destroy handles DELETE /api/v1/tasks/{task} as a soft delete.
 func Destroy(r *web.Request) *web.Response {
-	task, err := live().Find(r, r.PathValue("task"))
+	task, err := find(r)
 	if err != nil {
 		return web.Fail(err)
 	}

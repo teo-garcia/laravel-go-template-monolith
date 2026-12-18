@@ -44,29 +44,32 @@ var Probes = map[string]Probe{
 	},
 }
 
-// Evaluate runs every probe. The database is required (down without it);
-// Redis only degrades the service.
+// Evaluate runs every probe: all up is ok, some up is degraded, none is down.
 func Evaluate(ctx context.Context, probes map[string]Probe) Report {
 	report := Report{
-		Status:    "ok",
 		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 		Version:   envelope.Version,
 		Checks:    map[string]string{},
 	}
+	up := 0
 	for name, probe := range probes {
 		probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 		err := probe(probeCtx)
 		cancel()
 		if err == nil {
 			report.Checks[name] = "up"
+			up++
 			continue
 		}
 		report.Checks[name] = "down"
-		if name == "database" {
-			report.Status = "down"
-		} else if report.Status == "ok" {
-			report.Status = "degraded"
-		}
+	}
+	switch up {
+	case len(probes):
+		report.Status = "ok"
+	case 0:
+		report.Status = "down"
+	default:
+		report.Status = "degraded"
 	}
 	return report
 }

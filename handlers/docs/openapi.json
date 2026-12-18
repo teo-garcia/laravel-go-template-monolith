@@ -142,6 +142,16 @@
                 }
               }
             }
+          },
+          "415": {
+            "description": "Unsupported content type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         }
       }
@@ -251,6 +261,16 @@
           },
           "422": {
             "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported content type",
             "content": {
               "application/json": {
                 "schema": {
@@ -389,7 +409,7 @@
           },
           "title": {
             "type": "string",
-            "maxLength": 200
+            "maxLength": 255
           },
           "description": {
             "type": "string",
@@ -456,11 +476,11 @@
           "title": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 255
           },
           "description": {
             "type": "string",
-            "maxLength": 2000,
+            "maxLength": 2550,
             "nullable": true
           },
           "status": {
@@ -471,7 +491,8 @@
             "minimum": 0,
             "maximum": 10
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UpdateTask": {
         "type": "object",
@@ -479,11 +500,11 @@
           "title": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 255
           },
           "description": {
             "type": "string",
-            "maxLength": 2000,
+            "maxLength": 2550,
             "nullable": true
           },
           "status": {
@@ -494,7 +515,8 @@
             "minimum": 0,
             "maximum": 10
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SuccessEnvelope": {
         "type": "object",

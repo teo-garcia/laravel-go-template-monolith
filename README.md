@@ -35,7 +35,7 @@ Part of the [@teo-garcia/templates](https://github.com/teo-garcia/templates) eco
 
 ## Requirements
 
-- Go 1.27.4+ (`go.mod` pins it; `GOTOOLCHAIN=auto` downloads it if needed)
+- Go 1.27.5+ (`go.mod` pins it; `GOTOOLCHAIN=auto` downloads it if needed)
 - Docker and Docker Compose
 
 ---

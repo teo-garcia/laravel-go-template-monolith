@@ -2,6 +2,7 @@
 package tasks
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -91,7 +92,7 @@ func live() *model.Builder[models.Task] {
 // match nothing, and Postgres rejects some of them (such as one holding a NUL
 // character) with a server error, so those are 404 without a query.
 func find(r *web.Request) (models.Task, error) {
-	id := r.PathValue("task")
+	id := r.PathValue("id")
 	if !uuidShape.MatchString(id) {
 		return models.Task{}, &web.Error{Status: http.StatusNotFound}
 	}
@@ -163,8 +164,8 @@ func List(r *web.Request) *web.Response {
 }
 
 // checkBody rejects bodies the API does not accept before validation: a
-// non-JSON content type (415) or a JSON object with fields the form does not
-// declare (422). Malformed JSON and wrong types are left to Validate.
+// non-JSON content type (415) or a JSON body that is not an object or has fields the
+// form does not declare (422). Malformed JSON and wrong types are left to Validate.
 func checkBody[T any](r *web.Request) *web.Response {
 	if r.Body == nil || r.Body == http.NoBody {
 		return nil
@@ -174,6 +175,11 @@ func checkBody[T any](r *web.Request) *web.Response {
 	}
 	sent, err := r.JSON[map[string]json.RawMessage]()
 	if err != nil {
+		// Valid JSON that is not an object (an array, a number) belongs to
+		// "body"; anything else is malformed JSON, which Validate reports.
+		if whole, wholeErr := r.JSON[json.RawMessage](); wholeErr == nil && !bytes.HasPrefix(bytes.TrimSpace(whole), []byte("{")) {
+			return invalid("body", "The body must be a JSON object.")
+		}
 		return nil
 	}
 	known := map[string]bool{}
@@ -188,7 +194,7 @@ func checkBody[T any](r *web.Request) *web.Response {
 	return nil
 }
 
-// Show handles GET /api/v1/tasks/{task}.
+// Show handles GET /api/v1/tasks/{id}.
 func Show(r *web.Request) *web.Response {
 	task, err := find(r)
 	if err != nil {
@@ -220,7 +226,7 @@ func Store(r *web.Request) *web.Response {
 	return envelope.OK(r, http.StatusCreated, task)
 }
 
-// Patch handles PATCH /api/v1/tasks/{task}.
+// Patch handles PATCH /api/v1/tasks/{id}.
 func Patch(r *web.Request) *web.Response {
 	task, err := find(r)
 	if err != nil {
@@ -244,7 +250,7 @@ func Patch(r *web.Request) *web.Response {
 	return envelope.OK(r, http.StatusOK, task)
 }
 
-// Destroy handles DELETE /api/v1/tasks/{task} as a soft delete.
+// Destroy handles DELETE /api/v1/tasks/{id} as a soft delete.
 func Destroy(r *web.Request) *web.Response {
 	task, err := find(r)
 	if err != nil {

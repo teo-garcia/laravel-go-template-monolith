@@ -124,8 +124,8 @@ func TestOpenAPIDocumentsEveryTaskRouteWithEnvelopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"/api/v1/tasks":        {"get", "post"},
-		"/api/v1/tasks/{task}": {"get", "patch", "delete"},
+		"/api/v1/tasks":      {"get", "post"},
+		"/api/v1/tasks/{id}": {"get", "patch", "delete"},
 	}
 	for path, methods := range want {
 		for _, method := range methods {
@@ -167,13 +167,15 @@ func TestInvalidTaskBodiesAreRejectedBeforeTheDatabase(t *testing.T) {
 		{"null character", map[string]any{"title": "a\u0000b"}, http.StatusUnprocessableEntity, "title"},
 		{"null character in description", map[string]any{"title": "a", "description": "a\u0000b"}, http.StatusUnprocessableEntity, "description"},
 		{"wrong type", map[string]any{"title": 123}, http.StatusUnprocessableEntity, "title"},
+		{"array instead of object", []any{1}, http.StatusUnprocessableEntity, "body"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			res := c.PostJSON("/api/v1/tasks", tc.body).AssertStatus(tc.status)
 			fields, _ := decode(t, res.Body)["errors"].(map[string]any)
-			if fields[tc.field] == nil {
-				t.Fatalf("errors = %v, want field %s", fields, tc.field)
+			messages, _ := fields[tc.field].([]any)
+			if len(messages) == 0 {
+				t.Fatalf("errors = %v, want a message list under %s", fields, tc.field)
 			}
 		})
 	}
@@ -248,4 +250,30 @@ func TestRateLimitIgnoresForwardedForWithoutTrustedProxies(t *testing.T) {
 func TestTitleOverLimitIsRejected(t *testing.T) {
 	c := client(t, defaults(t))
 	c.PostJSON("/api/v1/tasks", map[string]any{"title": strings.Repeat("x", 256)}).AssertStatus(http.StatusUnprocessableEntity)
+}
+
+func TestOpenAPIDescribesTheClientContract(t *testing.T) {
+	var doc struct {
+		Paths      map[string]any `json:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string                  `json:"required"`
+				Properties map[string]map[string]any `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(docs.Document, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Paths["/api/v1/tasks/{id}"] == nil {
+		t.Error("the task path must be /api/v1/tasks/{id}")
+	}
+	task := doc.Components.Schemas["Task"]
+	if len(task.Properties) != 7 || len(task.Required) != 7 {
+		t.Errorf("Task has %d properties and %d required; want 7 and 7", len(task.Properties), len(task.Required))
+	}
+	errs, _ := doc.Components.Schemas["ErrorEnvelope"].Properties["errors"]["additionalProperties"].(map[string]any)
+	if errs["type"] != "array" {
+		t.Errorf("errors must map each field to an array of messages, got %v", errs)
+	}
 }

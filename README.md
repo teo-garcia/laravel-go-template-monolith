@@ -113,7 +113,7 @@ Repository-specific lint rules live in `golangci.overrides.yml`; the generated
 | `GET /docs`            | API docs UI (`DOCS_ENABLED`)                                |
 | `GET /openapi.json`    | OpenAPI document (`DOCS_ENABLED`)                           |
 | `/api/v1/tasks`        | List (`GET`) and create (`POST`) tasks                      |
-| `/api/v1/tasks/{task}` | Show, update, and delete a task                             |
+| `/api/v1/tasks/{id}`   | Show, update, and delete a task                             |
 
 API responses use the shared success and failure envelopes, and every API
 response carries rate-limit headers.
@@ -123,6 +123,8 @@ Error rules:
 - Invalid values (body fields, unknown fields, bad `page`, `pageSize`,
   `status`) return `422`; broken JSON returns `400`; a non-JSON body returns
   `415`. Bad input never returns `500`.
+- Every `422` has `error: "ValidationError"` and `errors` mapping each JSON
+  field (or query parameter, or `body`) to a list of messages. Task ids are strings.
 - Unknown task ids and routes return `404`.
 - Unexpected errors return a generic `500`; details go only to the logs.
 - Readiness is `ok` (all up), `degraded` (some down) or `down` (all down).

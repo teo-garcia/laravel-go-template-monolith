@@ -37,15 +37,15 @@ type SuccessMeta struct {
 
 // Failure is the body of every error response.
 type Failure struct {
-	Success    bool              `json:"success"`
-	StatusCode int               `json:"statusCode"`
-	Timestamp  string            `json:"timestamp"`
-	Path       string            `json:"path"`
-	Method     string            `json:"method"`
-	Message    string            `json:"message"`
-	Error      string            `json:"error"`
-	Errors     map[string]string `json:"errors,omitempty"`
-	Meta       FailureMeta       `json:"meta"`
+	Success    bool                `json:"success"`
+	StatusCode int                 `json:"statusCode"`
+	Timestamp  string              `json:"timestamp"`
+	Path       string              `json:"path"`
+	Method     string              `json:"method"`
+	Message    string              `json:"message"`
+	Error      string              `json:"error"`
+	Errors     map[string][]string `json:"errors,omitempty"`
+	Meta       FailureMeta         `json:"meta"`
 }
 
 // FailureMeta carries request metadata for error responses.
@@ -115,13 +115,13 @@ func Respond(r *web.Request, res *web.Response, err error) *web.Response {
 		name = "InternalServerError"
 	}
 	message := http.StatusText(status)
-	var fields map[string]string
+	var fields map[string][]string
 	if invalid, ok := errors.AsType[*web.InputError](err); ok {
 		message = "Validation failed"
-		fields = make(map[string]string, len(invalid.Fields))
+		fields = make(map[string][]string, len(invalid.Fields))
 		for _, field := range invalid.Fields {
 			if len(field.Messages) > 0 {
-				fields[field.Field] = field.Messages[0]
+				fields[field.Field] = append(fields[field.Field], field.Messages...)
 			}
 		}
 	}

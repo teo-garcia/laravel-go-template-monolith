@@ -156,12 +156,12 @@
         }
       }
     },
-    "/api/v1/tasks/{task}": {
+    "/api/v1/tasks/{id}": {
       "get": {
         "summary": "Get a task",
         "parameters": [
           {
-            "name": "task",
+            "name": "id",
             "in": "path",
             "required": true,
             "schema": {
@@ -208,7 +208,7 @@
         "summary": "Update a task",
         "parameters": [
           {
-            "name": "task",
+            "name": "id",
             "in": "path",
             "required": true,
             "schema": {
@@ -285,7 +285,7 @@
         "summary": "Soft-delete a task",
         "parameters": [
           {
-            "name": "task",
+            "name": "id",
             "in": "path",
             "required": true,
             "schema": {
@@ -398,6 +398,7 @@
         "required": [
           "id",
           "title",
+          "description",
           "status",
           "priority",
           "createdAt",
@@ -405,7 +406,8 @@
         ],
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "title": {
             "type": "string",
@@ -480,7 +482,7 @@
           },
           "description": {
             "type": "string",
-            "maxLength": 2550,
+            "maxLength": 2000,
             "nullable": true
           },
           "status": {
@@ -504,7 +506,7 @@
           },
           "description": {
             "type": "string",
-            "maxLength": 2550,
+            "maxLength": 2000,
             "nullable": true
           },
           "status": {
@@ -610,8 +612,12 @@
           },
           "errors": {
             "type": "object",
+            "description": "Validation messages by JSON field, query parameter, or body",
             "additionalProperties": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "meta": {

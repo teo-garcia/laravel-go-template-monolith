@@ -18,9 +18,9 @@ import (
 func API(route *routing.Router, _ *config.Config) {
 	route.Get("/tasks", tasks.List)
 	route.Post("/tasks", tasks.Store)
-	route.Get("/tasks/{task}", tasks.Show)
-	route.Patch("/tasks/{task}", tasks.Patch)
-	route.Delete("/tasks/{task}", tasks.Destroy)
+	route.Get("/tasks/{id}", tasks.Show)
+	route.Patch("/tasks/{id}", tasks.Patch)
+	route.Delete("/tasks/{id}", tasks.Destroy)
 }
 
 // Bare returns the operational routes. They skip the web and API stacks, so

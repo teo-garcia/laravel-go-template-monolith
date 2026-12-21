@@ -55,6 +55,9 @@
                     },
                     {
                       "type": "object",
+                      "required": [
+                        "data"
+                      ],
                       "properties": {
                         "data": {
                           "$ref": "#/components/schemas/TaskPage"
@@ -112,6 +115,9 @@
                     },
                     {
                       "type": "object",
+                      "required": [
+                        "data"
+                      ],
                       "properties": {
                         "data": {
                           "$ref": "#/components/schemas/Task"
@@ -181,6 +187,9 @@
                     },
                     {
                       "type": "object",
+                      "required": [
+                        "data"
+                      ],
                       "properties": {
                         "data": {
                           "$ref": "#/components/schemas/Task"
@@ -238,6 +247,9 @@
                     },
                     {
                       "type": "object",
+                      "required": [
+                        "data"
+                      ],
                       "properties": {
                         "data": {
                           "$ref": "#/components/schemas/Task"
